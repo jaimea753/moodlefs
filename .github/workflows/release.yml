@@ -20,14 +20,10 @@ jobs:
         run: |
           mkdir dist
           for arch in amd64 arm64; do
-            name=moodlefs_${GITHUB_REF_NAME}_linux_${arch}
-            mkdir "$name"
             CGO_ENABLED=0 GOOS=linux GOARCH=$arch \
-              go build -trimpath -ldflags="-s -w" -o "$name/moodlefs" ./cmd/moodlefs
-            cp README.md "$name/"
-            tar -C . -czf "dist/$name.tar.gz" "$name"
+              go build -trimpath -ldflags="-s -w" -o "dist/moodlefs-linux-$arch" ./cmd/moodlefs
           done
-          (cd dist && sha256sum *.tar.gz > checksums.txt)
+          (cd dist && sha256sum moodlefs-linux-* > checksums.txt)
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
