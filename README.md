@@ -27,13 +27,3 @@ If a refresh fails, the last known listing is served.
 ## Status
 
 Milestone 1: read-only access to course files. Needs `fusermount3` (or root) to mount.
-
-## Nix
-
-```sh
-nix run . -- ~/moodle      # build and run
-nix develop                # shell with go, gopls, fuse3
-```
-
-After changing dependencies in `go.mod`, update `vendorHash` in `flake.nix` (set it to
-`pkgs.lib.fakeHash`, build, and copy the reported hash).
