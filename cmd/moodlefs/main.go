@@ -2,6 +2,8 @@
 package main
 
 import (
+	"bufio"
+	"context"
 	"flag"
 	"fmt"
 	"log"
@@ -14,22 +16,23 @@ import (
 	"github.com/hanwen/go-fuse/v2/fs"
 	"github.com/hanwen/go-fuse/v2/fuse"
 
+	"moodlefs/internal/auth"
 	"moodlefs/internal/moodle"
 	"moodlefs/internal/vfs"
 )
 
 func main() {
-	siteURL := flag.String("url", os.Getenv("MOODLE_URL"), "Moodle site URL (or $MOODLE_URL)")
-	token := flag.String("token", os.Getenv("MOODLE_TOKEN"), "web service token (or $MOODLE_TOKEN)")
+	sso := flag.Bool("sso", false, "log in through the site's single sign-on page instead of username/password")
+	relogin := flag.Bool("login", false, "ignore the saved login and log in again")
 	ttl := flag.Duration("ttl", 5*time.Minute, "how long course listings are cached")
 	cacheDir := flag.String("cache", "", "download cache directory (default: user cache dir)")
 	debug := flag.Bool("debug", false, "log FUSE traffic")
 	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, "usage: %s [flags] MOUNTPOINT\n", os.Args[0])
+		fmt.Fprintf(os.Stderr, "usage: %s [flags] SITE MOUNTPOINT\n", os.Args[0])
 		flag.PrintDefaults()
 	}
 	flag.Parse()
-	if flag.NArg() != 1 || *siteURL == "" || *token == "" {
+	if flag.NArg() != 2 {
 		flag.Usage()
 		os.Exit(2)
 	}
@@ -44,9 +47,22 @@ func main() {
 		log.Fatal(err)
 	}
 
-	p := vfs.NewProvider(moodle.NewClient(*siteURL, *token), *ttl, *cacheDir)
+	site := moodle.NormalizeSite(flag.Arg(0))
+	mountpoint := flag.Arg(1)
+	store, err := auth.DefaultStore()
+	if err != nil {
+		log.Fatal(err)
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	token, err := auth.Token(ctx, store, site, *sso, *relogin, bufio.NewReader(os.Stdin), os.Stderr)
+	cancel()
+	if err != nil {
+		log.Fatalf("login: %v", err)
+	}
+
+	p := vfs.NewProvider(moodle.NewClient(site, token), *ttl, *cacheDir)
 	timeout := time.Minute
-	server, err := fs.Mount(flag.Arg(0), vfs.NewRoot(p), &fs.Options{
+	server, err := fs.Mount(mountpoint, vfs.NewRoot(p), &fs.Options{
 		EntryTimeout: &timeout,
 		AttrTimeout:  &timeout,
 		MountOptions: fuse.MountOptions{
@@ -59,7 +75,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("mount: %v", err)
 	}
-	log.Printf("mounted on %s (read-only); unmount with fusermount -u", flag.Arg(0))
+	log.Printf("mounted on %s (read-only); unmount with fusermount -u", mountpoint)
 
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)

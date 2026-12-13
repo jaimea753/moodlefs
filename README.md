@@ -13,12 +13,15 @@ activities without downloadable files (labels, external links, ...).
 
 ```sh
 go build -o moodlefs ./cmd/moodlefs
-export MOODLE_URL=https://moodle.example.edu
-export MOODLE_TOKEN=...        # your "Moodle mobile web service" token
-./moodlefs ~/moodle            # unmount: fusermount -u ~/moodle
+./moodlefs moodle.example.edu ~/moodle     # unmount: fusermount -u ~/moodle
 ```
 
-Flags: `-ttl` (listing cache, default 5m), `-cache` (download cache dir), `-debug`.
+On first run you are asked to log in; the token is saved (mode 0600) in
+`~/.config/moodlefs/tokens.json` and reused later. Use `-sso` if your site logs in through
+CAS/SAML/OAuth: open the printed URL, log in, then paste the `moodlemobile://token=...` address
+your browser fails to open. `-login` forces a fresh login.
+
+Flags: `-sso`, `-login`, `-ttl` (listing cache, default 5m), `-cache` (download cache dir), `-debug`.
 
 Course listings are cached in memory for `-ttl`. Files are downloaded on first open into the
 cache directory, keyed by URL and modification time, so changed files are fetched again.
