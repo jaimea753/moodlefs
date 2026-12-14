@@ -25,6 +25,8 @@ part is simply missing (the reason is logged).
 
 ## Usage
 
+Needs `fusermount3` (or root) to mount.
+
 ```sh
 go build -o moodlefs ./cmd/moodlefs
 ./moodlefs moodle.example.edu ~/moodle     # unmount: fusermount -u ~/moodle
@@ -40,7 +42,3 @@ Flags: `-sso`, `-login`, `-ttl` (listing cache, default 5m), `-cache` (download 
 Course listings are cached in memory for `-ttl`. Files are downloaded on first open into the
 cache directory, keyed by URL and modification time, so changed files are fetched again.
 If a refresh fails, the last known listing is served.
-
-## Status
-
-Read-only access to course files, announcements, forums, grades and private messages. Needs `fusermount3` (or root) to mount.
