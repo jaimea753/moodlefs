@@ -60,7 +60,7 @@ func (n *node) target(ctx context.Context) (*tree.Node, syscall.Errno) {
 	return t, 0
 }
 
-func fill(a *fuse.Attr, t *tree.Node) {
+func (n *node) fill(a *fuse.Attr, t *tree.Node) {
 	if t == nil || t.Dir {
 		a.Mode = syscall.S_IFDIR | 0o555
 		if t != nil {
@@ -69,7 +69,7 @@ func fill(a *fuse.Attr, t *tree.Node) {
 		return
 	}
 	a.Mode = syscall.S_IFREG | 0o444
-	a.Size = uint64(t.Size)
+	a.Size = uint64(n.p.Size(t))
 	a.Mtime = uint64(t.Mtime.Unix())
 	a.Ctime = a.Mtime
 }
@@ -79,7 +79,7 @@ func (n *node) Getattr(ctx context.Context, _ fs.FileHandle, out *fuse.AttrOut) 
 	if e != 0 {
 		return e
 	}
-	fill(&out.Attr, t)
+	n.fill(&out.Attr, t)
 	return 0
 }
 
@@ -93,6 +93,7 @@ func (n *node) Readdir(ctx context.Context) (fs.DirStream, syscall.Errno) {
 		for _, name := range names {
 			entries = append(entries, fuse.DirEntry{Name: name, Mode: syscall.S_IFDIR})
 		}
+		entries = append(entries, fuse.DirEntry{Name: tree.MessagesDir, Mode: syscall.S_IFDIR})
 		return fs.NewListDirStream(entries), 0
 	}
 	t, e := n.target(ctx)
@@ -116,12 +117,17 @@ func (n *node) Lookup(ctx context.Context, name string, out *fuse.EntryOut) (*fs
 	var child *node
 	var ct *tree.Node
 	if n.course == 0 {
-		id, ok, err := n.p.CourseID(ctx, name)
-		if err != nil {
-			return nil, errno(err)
-		}
-		if !ok {
-			return nil, syscall.ENOENT
+		id := messagesCourse
+		if name != tree.MessagesDir {
+			var ok bool
+			var err error
+			id, ok, err = n.p.CourseID(ctx, name)
+			if err != nil {
+				return nil, errno(err)
+			}
+			if !ok {
+				return nil, syscall.ENOENT
+			}
 		}
 		child = &node{p: n.p, course: id}
 	} else {
@@ -139,7 +145,7 @@ func (n *node) Lookup(ctx context.Context, name string, out *fuse.EntryOut) (*fs
 		path := append(append([]string(nil), n.path...), name)
 		child = &node{p: n.p, course: n.course, path: path}
 	}
-	fill(&out.Attr, ct)
+	n.fill(&out.Attr, ct)
 	mode := uint32(syscall.S_IFDIR)
 	if ct != nil && !ct.Dir {
 		mode = syscall.S_IFREG
@@ -151,10 +157,19 @@ func (n *node) Lookup(ctx context.Context, name string, out *fuse.EntryOut) (*fs
 	return n.NewInode(ctx, child, fs.StableAttr{Mode: mode}), 0
 }
 
-// fileHandle reads from the local cached copy of a file.
-type fileHandle struct{ f *os.File }
+// fileHandle reads either from the local cached copy of a downloaded file
+// (f) or from the in-memory content of a generated one (data).
+type fileHandle struct {
+	f    *os.File
+	data []byte
+}
 
-func (h *fileHandle) Release(context.Context) syscall.Errno { return errno(h.f.Close()) }
+func (h *fileHandle) Release(context.Context) syscall.Errno {
+	if h.f == nil {
+		return 0
+	}
+	return errno(h.f.Close())
+}
 
 func (n *node) Open(ctx context.Context, flags uint32) (fs.FileHandle, uint32, syscall.Errno) {
 	if flags&(syscall.O_WRONLY|syscall.O_RDWR) != 0 {
@@ -167,6 +182,14 @@ func (n *node) Open(ctx context.Context, flags uint32) (fs.FileHandle, uint32, s
 	if t == nil || t.Dir {
 		return nil, 0, syscall.EISDIR
 	}
+	if t.Generated() {
+		data, err := n.p.Generated(ctx, t)
+		if err != nil {
+			return nil, 0, errno(err)
+		}
+		// Direct I/O: the reported size may be 0 until the file was loaded once.
+		return &fileHandle{data: data}, fuse.FOPEN_DIRECT_IO, 0
+	}
 	path, err := n.p.LocalFile(ctx, t)
 	if err != nil {
 		return nil, 0, errno(err)
@@ -175,13 +198,20 @@ func (n *node) Open(ctx context.Context, flags uint32) (fs.FileHandle, uint32, s
 	if err != nil {
 		return nil, 0, errno(err)
 	}
-	return &fileHandle{f}, fuse.FOPEN_KEEP_CACHE, 0
+	return &fileHandle{f: f}, fuse.FOPEN_KEEP_CACHE, 0
 }
 
 func (n *node) Read(ctx context.Context, fh fs.FileHandle, dest []byte, off int64) (fuse.ReadResult, syscall.Errno) {
 	h, ok := fh.(*fileHandle)
 	if !ok {
 		return nil, syscall.EBADF
+	}
+	if h.f == nil {
+		if off >= int64(len(h.data)) {
+			return fuse.ReadResultData(nil), 0
+		}
+		end := min(off+int64(len(dest)), int64(len(h.data)))
+		return fuse.ReadResultData(h.data[off:end]), 0
 	}
 	return fuse.ReadResultFd(h.f.Fd(), off, len(dest)), 0
 }

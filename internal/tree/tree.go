@@ -17,8 +17,27 @@ type Node struct {
 	Size     int64
 	Mtime    time.Time
 	URL      string // download URL for files
+	Data     []byte // content of generated files without Gen
+	Gen      GenKind
+	ID       int64 // what Gen loads: discussion or conversation id
 	Children map[string]*Node
 }
+
+// GenKind says how the content of a generated file is loaded on demand.
+type GenKind int
+
+const (
+	GenNone         GenKind = iota // Data holds the content
+	GenThread                      // forum discussion; ID is the discussion id
+	GenConversation                // private conversation; ID is the conversation id
+)
+
+// Generated reports whether a file's content is rendered by moodlefs
+// instead of downloaded from Moodle.
+func (n *Node) Generated() bool { return !n.Dir && n.URL == "" }
+
+// MessagesDir is the top-level directory holding private conversations.
+const MessagesDir = "_messages"
 
 func newDir(name string) *Node {
 	return &Node{Name: name, Dir: true, Children: map[string]*Node{}}
@@ -141,7 +160,7 @@ func Courses(courses []moodle.Course) (names []string, ids map[string]int64) {
 		if c.FullName == "" {
 			name = Sanitize(c.ShortName)
 		}
-		if _, dup := ids[name]; dup {
+		if _, dup := ids[name]; dup || name == MessagesDir {
 			name = fmt.Sprintf("%s (%d)", name, c.ID)
 		}
 		ids[name] = c.ID

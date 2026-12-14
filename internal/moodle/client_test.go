@@ -31,6 +31,12 @@ func TestClient(t *testing.T) {
 				t.Errorf("userid = %q", r.Form.Get("userid"))
 			}
 			io.WriteString(w, `[{"id":3,"shortname":"M","fullname":"Math"}]`)
+		case "mod_forum_get_forum_discussions":
+			io.WriteString(w, `{"discussions":[{"discussion":4,"subject":"S","message":"m","userfullname":"A","created":1}]}`)
+		case "gradereport_user_get_grade_items":
+			io.WriteString(w, `{"usergrades":[{"gradeitems":[{"itemname":"HW","gradeformatted":"9"}]}]}`)
+		case "core_message_get_conversation_messages":
+			io.WriteString(w, `{"members":[{"id":2,"fullname":"Bob"}],"messages":[{"id":1,"useridfrom":2,"text":"hi","timecreated":3}]}`)
 		case "core_course_get_contents":
 			io.WriteString(w, `[{"name":"S","modules":[{"name":"m","modname":"resource","contents":[{"type":"file","filename":"a","filepath":"/","filesize":4,"fileurl":"x","timemodified":5}]}]}]`)
 		}
@@ -50,6 +56,18 @@ func TestClient(t *testing.T) {
 	secs, err := c.Contents(ctx, 3)
 	if err != nil || secs[0].Modules[0].Contents[0].FileSize != 4 {
 		t.Fatalf("Contents = %+v, %v", secs, err)
+	}
+	ds, err := c.ForumDiscussions(ctx, 1)
+	if err != nil || len(ds) != 1 || ds[0].Discussion != 4 || ds[0].Author != "A" {
+		t.Fatalf("ForumDiscussions = %+v, %v", ds, err)
+	}
+	gi, err := c.GradeItems(ctx, 3, uid)
+	if err != nil || len(gi) != 1 || gi[0].Grade != "9" {
+		t.Fatalf("GradeItems = %+v, %v", gi, err)
+	}
+	mem, msgs, err := c.ConversationMessages(ctx, uid, 1)
+	if err != nil || len(mem) != 1 || len(msgs) != 1 || msgs[0].UserFrom != 2 {
+		t.Fatalf("ConversationMessages = %+v %+v, %v", mem, msgs, err)
 	}
 	body, err := c.Download(ctx, srv.URL+"/pluginfile/f?forcedownload=1")
 	if err != nil {

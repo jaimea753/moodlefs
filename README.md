@@ -9,6 +9,20 @@ Mount your Moodle courses as a read-only filesystem (FUSE), using Moodle's web s
 Folder activities keep their subdirectories. Quizzes and surveys are not exposed, nor are
 activities without downloadable files (labels, external links, ...).
 
+Besides files, moodlefs generates read-only Markdown files from the site's data:
+
+```
+<mount>/<course>/_announcements/<date> <subject>.md   course news forum
+<mount>/<course>/_forums/<forum>/<date> <subject>.md  other forums, full threads
+<mount>/<course>/_grades.md                           your grade report
+<mount>/_messages/<person>.md                         private conversations
+```
+
+Limits: 100 newest discussions per forum, 100 conversations, 200 newest messages per
+conversation. Threads and conversations are loaded when first opened, so they show size 0
+in `ls -l` until then. If the site doesn't allow one of these web service functions, that
+part is simply missing (the reason is logged).
+
 ## Usage
 
 ```sh
@@ -29,4 +43,4 @@ If a refresh fails, the last known listing is served.
 
 ## Status
 
-Milestone 1: read-only access to course files. Needs `fusermount3` (or root) to mount.
+Read-only access to course files, announcements, forums, grades and private messages. Needs `fusermount3` (or root) to mount.

@@ -71,3 +71,33 @@ func TestCoursesDuplicateNames(t *testing.T) {
 		t.Fatalf("names=%v ids=%v", names, ids)
 	}
 }
+
+func TestText(t *testing.T) {
+	got := Text("<p>Hello &amp; <b>bye</b></p><p>Next<br>line</p><ul><li>a</li><li>b</li></ul>")
+	want := "Hello & bye\n\nNext\nline\n\n- a\n- b"
+	if got != want {
+		t.Fatalf("Text = %q, want %q", got, want)
+	}
+}
+
+func TestAttachSkipsEmptyAndNamesFiles(t *testing.T) {
+	root := Course(nil)
+	Attach(root, Extras{Forums: []ForumData{
+		{Forum: moodle.Forum{Type: "news", Name: "News"}},
+		{Forum: moodle.Forum{Type: "general", Name: "A/B"}, Discussions: []moodle.Discussion{{Discussion: 7, Subject: "x/y", Created: 0}}},
+	}})
+	if got, want := root.Names(), []string{ForumsDir}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("root = %v, want %v", got, want)
+	}
+	f := root.Resolve([]string{ForumsDir, "A_B", "1970-01-01 x_y.md"})
+	if f == nil || f.Gen != GenThread || f.ID != 7 {
+		t.Fatalf("thread node = %+v", f)
+	}
+}
+
+func TestCoursesAvoidMessagesDir(t *testing.T) {
+	names, _ := Courses([]moodle.Course{{ID: 4, FullName: MessagesDir}})
+	if names[0] == MessagesDir {
+		t.Fatalf("course shadows %s", MessagesDir)
+	}
+}
