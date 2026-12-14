@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -27,6 +29,8 @@ func main() {
 	ttl := flag.Duration("ttl", 5*time.Minute, "how long course listings are cached")
 	cacheDir := flag.String("cache", "", "download cache directory (default: user cache dir)")
 	debug := flag.Bool("debug", false, "log FUSE traffic")
+	daemon := flag.Bool("daemon", false, "log in, then mount in the background and return")
+	logFile := flag.String("log", "", "log file in daemon mode (default: moodlefs.log in the cache directory)")
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, "usage: %s [flags] SITE MOUNTPOINT\n", os.Args[0])
 		flag.PrintDefaults()
@@ -60,6 +64,25 @@ func main() {
 		log.Fatalf("login: %v", err)
 	}
 
+	// Daemon mode: the parent only logs in (it owns the terminal) and starts a
+	// detached child, which finds the saved token and does the actual mount.
+	const childEnv = "MOODLEFS_DAEMON_CHILD"
+	isChild := os.Getenv(childEnv) == "1"
+	if *daemon && !isChild {
+		runDaemon(childEnv, *logFile, *cacheDir, mountpoint)
+		return
+	}
+	var ready *os.File
+	if isChild {
+		ready = os.NewFile(3, "ready")
+	}
+	report := func(msg string) {
+		if ready != nil {
+			ready.WriteString(msg)
+			ready.Close()
+		}
+	}
+
 	p := vfs.NewProvider(moodle.NewClient(site, token), *ttl, *cacheDir)
 	timeout := time.Minute
 	server, err := fs.Mount(mountpoint, vfs.NewRoot(p), &fs.Options{
@@ -73,12 +96,57 @@ func main() {
 		},
 	})
 	if err != nil {
+		report("mount: " + err.Error())
 		log.Fatalf("mount: %v", err)
 	}
 	log.Printf("mounted on %s (read-only); unmount with fusermount -u", mountpoint)
+	report("ok")
 
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 	go func() { <-sig; server.Unmount() }()
 	server.Wait()
+}
+
+// runDaemon re-executes the program detached from the terminal and waits for
+// it to report whether the mount succeeded.
+func runDaemon(childEnv, logPath, cacheDir, mountpoint string) {
+	if logPath == "" {
+		logPath = filepath.Join(cacheDir, "moodlefs.log")
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		log.Fatal(err)
+	}
+	lf, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		log.Fatal(err)
+	}
+	devnull, err := os.Open(os.DevNull)
+	if err != nil {
+		log.Fatal(err)
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		log.Fatal(err)
+	}
+	cmd := exec.Command(exe, os.Args[1:]...)
+	cmd.Env = append(os.Environ(), childEnv+"=1")
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = devnull, lf, lf
+	cmd.ExtraFiles = []*os.File{w} // becomes fd 3 in the child
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		log.Fatalf("daemon: %v", err)
+	}
+	w.Close()
+	buf := make([]byte, 1024)
+	n, _ := r.Read(buf) // EOF with no data means the child died early
+	if msg := strings.TrimSpace(string(buf[:n])); msg != "ok" {
+		if msg == "" {
+			msg = "daemon exited before mounting"
+		}
+		log.Fatalf("%s (see %s)", msg, logPath)
+	}
+	fmt.Fprintf(os.Stderr, "moodlefs running in background (pid %d, log %s); unmount with fusermount -u %s\n", cmd.Process.Pid, logPath, mountpoint)
+	cmd.Process.Release()
 }

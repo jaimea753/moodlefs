@@ -37,7 +37,7 @@ On first run you are asked to log in; the token is saved (mode 0600) in
 CAS/SAML/OAuth: open the printed URL, log in, then paste the `moodlemobile://token=...` address
 your browser fails to open. `-login` forces a fresh login.
 
-Flags: `-sso`, `-login`, `-ttl` (listing cache, default 5m), `-cache` (download cache dir), `-debug`.
+Flags: `-sso`, `-login`, `-ttl` (listing cache, default 5m), `-cache` (download cache dir), `-debug`, `-daemon` (log in, then mount in the background), `-log` (daemon log file).
 
 Course listings are cached in memory for `-ttl`. Files are downloaded on first open into the
 cache directory, keyed by URL and modification time, so changed files are fetched again.
